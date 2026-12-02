@@ -2,6 +2,7 @@ using System.Net;
 using Aiursoft.CSTools.Tools;
 using Aiursoft.WebTools.Abstractions.Models;
 using Aiursoft.WebTools.Attributes;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -96,6 +97,34 @@ public class IntegrationTests
         Assert.AreEqual("SAMEORIGIN", response.Headers.GetValues("X-Frame-Options").First());
         Assert.IsTrue(response.Headers.Contains("Content-Security-Policy"));
         Assert.AreEqual("frame-ancestors 'self'", response.Headers.GetValues("Content-Security-Policy").First());
+    }
+
+    [TestMethod]
+    public async Task TestAntiforgeryCookieSecurityBehindHttpsProxy()
+    {
+        using var httpsRequest = new HttpRequestMessage(HttpMethod.Get, $"http://localhost:{_port}/antiforgery");
+        httpsRequest.Headers.Add("X-Forwarded-Proto", "https");
+        var httpsResponse = await _client.SendAsync(httpsRequest);
+        Assert.AreEqual(HttpStatusCode.OK, httpsResponse.StatusCode);
+        var httpsCookies = httpsResponse.Headers.GetValues("Set-Cookie").ToList();
+        var httpsAntiforgeryCookie = httpsCookies.Single(c => c.StartsWith(".AspNetCore.Antiforgery.", StringComparison.OrdinalIgnoreCase));
+        var lowerHttpsCookie = httpsAntiforgeryCookie.ToLowerInvariant();
+        StringAssert.Contains(lowerHttpsCookie, "; secure");
+        StringAssert.Contains(lowerHttpsCookie, "; httponly");
+        StringAssert.Contains(lowerHttpsCookie, "; samesite=lax");
+    }
+
+    [TestMethod]
+    public async Task TestAntiforgeryCookieSecurityOverLocalHttp()
+    {
+        var httpResponse = await _client.GetAsync($"http://localhost:{_port}/antiforgery");
+        Assert.AreEqual(HttpStatusCode.OK, httpResponse.StatusCode);
+        var httpCookies = httpResponse.Headers.GetValues("Set-Cookie").ToList();
+        var httpAntiforgeryCookie = httpCookies.Single(c => c.StartsWith(".AspNetCore.Antiforgery.", StringComparison.OrdinalIgnoreCase));
+        var lowerHttpCookie = httpAntiforgeryCookie.ToLowerInvariant();
+        Assert.IsFalse(lowerHttpCookie.Contains("; secure"), $"Plain HTTP request should not set Secure flag: {httpAntiforgeryCookie}");
+        StringAssert.Contains(lowerHttpCookie, "; httponly");
+        StringAssert.Contains(lowerHttpCookie, "; samesite=lax");
     }
 
     [TestMethod]
@@ -210,6 +239,14 @@ public class IntegrationTestController : ControllerBase
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
         await Response.WriteAsync(ip ?? "unknown");
+    }
+
+    [HttpGet]
+    [Route("antiforgery")]
+    public async Task Antiforgery([FromServices] IAntiforgery antiforgery)
+    {
+        antiforgery.GetAndStoreTokens(HttpContext);
+        await Response.WriteAsync("OK");
     }
 
     [HttpPost]

@@ -56,7 +56,13 @@ public class KevlarPlugin : IWebAppPlugin
             // This is very suggested for user login cookies. So user don't need to log in every period of time.
             options.SlidingExpiration = true;
         });
-        Console.WriteLine("Secure cookies plugin has been added. SameSite policy: Strict, Secure policy: SameAsRequest, HttpOnly: true, Expiration: 30 days, SlidingExpiration: true.");
+        builder.Services.AddAntiforgery(options =>
+        {
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            options.Cookie.HttpOnly = true;
+        });
+        Console.WriteLine("Secure cookies plugin has been added. SameSite policy: Lax, Secure policy: SameAsRequest, HttpOnly: true, Expiration: 30 days, SlidingExpiration: true.");
         return Task.CompletedTask;
     }
 
