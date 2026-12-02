@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Aiursoft.WebTools.Tests.Services;
 
@@ -111,7 +112,7 @@ public class IntegrationTests
         var lowerHttpsCookie = httpsAntiforgeryCookie.ToLowerInvariant();
         StringAssert.Contains(lowerHttpsCookie, "; secure");
         StringAssert.Contains(lowerHttpsCookie, "; httponly");
-        StringAssert.Contains(lowerHttpsCookie, "; samesite=lax");
+        StringAssert.Contains(lowerHttpsCookie, "; samesite=strict");
     }
 
     [TestMethod]
@@ -124,7 +125,26 @@ public class IntegrationTests
         var lowerHttpCookie = httpAntiforgeryCookie.ToLowerInvariant();
         Assert.IsFalse(lowerHttpCookie.Contains("; secure"), $"Plain HTTP request should not set Secure flag: {httpAntiforgeryCookie}");
         StringAssert.Contains(lowerHttpCookie, "; httponly");
-        StringAssert.Contains(lowerHttpCookie, "; samesite=lax");
+        StringAssert.Contains(lowerHttpCookie, "; samesite=strict");
+    }
+
+    [TestMethod]
+    public async Task TestAntiforgeryConsumerOverrideNotClobbered()
+    {
+        var overridePort = Network.GetAvailablePort();
+        await using var overrideApp = await Extends.AppAsync<TestStartupWithCustomAntiforgery>([], overridePort);
+        var options = overrideApp.Services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value;
+        Assert.AreEqual(CookieSecurePolicy.Always, options.Cookie.SecurePolicy);
+        Assert.AreEqual(SameSiteMode.Lax, options.Cookie.SameSite);
+        Assert.IsFalse(options.Cookie.HttpOnly);
+    }
+
+    [TestMethod]
+    public async Task TestAntiforgeryNotRegisteredOnPureApiStartup()
+    {
+        var apiPort = Network.GetAvailablePort();
+        await using var apiApp = await Extends.AppAsync<TestStartupPureApi>([], apiPort);
+        Assert.IsNull(apiApp.Services.GetService<IAntiforgery>());
     }
 
     [TestMethod]
@@ -179,11 +199,41 @@ public class TestStartupForIntegration : IWebStartup
     public void ConfigureServices(IConfiguration configuration, IWebHostEnvironment environment, IServiceCollection services)
     {
         services.AddControllers().AddApplicationPart(typeof(TestStartupForIntegration).Assembly);
+        services.AddAntiforgery();
     }
 
     public void Configure(WebApplication app)
     {
         app.MapControllers();
+    }
+}
+
+public class TestStartupWithCustomAntiforgery : IWebStartup
+{
+    public void ConfigureServices(IConfiguration configuration, IWebHostEnvironment environment, IServiceCollection services)
+    {
+        services.AddAntiforgery(options =>
+        {
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.Cookie.HttpOnly = false;
+        });
+    }
+
+    public void Configure(WebApplication app)
+    {
+    }
+}
+
+public class TestStartupPureApi : IWebStartup
+{
+    public void ConfigureServices(IConfiguration configuration, IWebHostEnvironment environment, IServiceCollection services)
+    {
+        services.AddControllers();
+    }
+
+    public void Configure(WebApplication app)
+    {
     }
 }
 
