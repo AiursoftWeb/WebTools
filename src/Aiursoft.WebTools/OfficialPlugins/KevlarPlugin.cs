@@ -1,4 +1,5 @@
 using Aiursoft.WebTools.Abstractions;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +22,13 @@ public class KevlarPlugin : IWebAppPlugin
 
     public Task PreServiceConfigure(WebApplicationBuilder builder)
     {
+        // Only tighten SecurePolicy while preserving ASP.NET Core's default SameSite=Strict and HttpOnly=true.
+        // Configuring in PreServiceConfigure without calling AddAntiforgery() avoids registering antiforgery
+        // services on pure API apps and lets downstream startups override AntiforgeryOptions if needed.
+        builder.Services.Configure<AntiforgeryOptions>(options =>
+        {
+            options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        });
         return Task.CompletedTask;
     }
 
@@ -56,7 +64,7 @@ public class KevlarPlugin : IWebAppPlugin
             // This is very suggested for user login cookies. So user don't need to log in every period of time.
             options.SlidingExpiration = true;
         });
-        Console.WriteLine("Secure cookies plugin has been added. SameSite policy: Strict, Secure policy: SameAsRequest, HttpOnly: true, Expiration: 30 days, SlidingExpiration: true.");
+        Console.WriteLine("Secure cookies plugin has been added. SameSite policy: Lax, Secure policy: SameAsRequest, HttpOnly: true, Expiration: 30 days, SlidingExpiration: true.");
         return Task.CompletedTask;
     }
 
