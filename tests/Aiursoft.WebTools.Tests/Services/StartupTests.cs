@@ -1,7 +1,9 @@
-﻿using System.Net;
+using System.Net;
 using Aiursoft.CSTools.Tools;
+using Aiursoft.WebTools.Abstractions;
 using Aiursoft.WebTools.Abstractions.Models;
 using Aiursoft.WebTools.Attributes;
+using Aiursoft.WebTools.OfficialPlugins;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -49,6 +51,93 @@ public class StartupTests
 
         await app.StopAsync();
     }
+
+    [TestMethod]
+    public async Task TestDefaultHandleRobotsPluginServesRobotsTxt()
+    {
+        var port = Network.GetAvailablePort();
+        var app = await Extends.AppAsync<TestStartup>([], port);
+
+        await app.StartAsync();
+        try
+        {
+            var client = ClientFactory.CreateClient();
+            var response = await client.GetAsync($"http://localhost:{port}/robots.txt");
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual("User-agent: *\nDisallow: ", await response.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task TestDisabledPluginsDisablesHandleRobotsPluginWhileKeepingDefaultPlugins()
+    {
+        var port = Network.GetAvailablePort();
+        var app = await Extends.AppAsync<TestCustomRobotsStartup>(
+            [],
+            port,
+            disabledPlugins: [typeof(HandleRobotsPlugin)]);
+
+        await app.StartAsync();
+        try
+        {
+            var client = ClientFactory.CreateClient();
+            var response = await client.GetAsync($"http://localhost:{port}/robots.txt");
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual(
+                "User-agent: *\nSitemap: https://example.com/sitemap.xml",
+                await response.Content.ReadAsStringAsync());
+
+            var formOptions = app.Services.GetRequiredService<IOptions<FormOptions>>().Value;
+            Assert.AreEqual(2L * 1024 * 1024 * 1024, formOptions.MultipartBodyLengthLimit);
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task TestDisabledPluginsSkipsAllLifecycleHooks()
+    {
+        var port = Network.GetAvailablePort();
+        var disabledSpy = new SpyPluginA();
+        var activeSpy = new SpyPluginB();
+        var app = await Extends.AppAsync<TestStartup>(
+            [],
+            port,
+            plugins: [disabledSpy, activeSpy],
+            disabledPlugins: [typeof(SpyPluginA)]);
+
+        await app.StopAsync();
+
+        Assert.IsFalse(disabledSpy.PreServiceConfigureCalled);
+        Assert.IsFalse(disabledSpy.PostServiceConfigureCalled);
+        Assert.IsFalse(disabledSpy.AppConfigurationCalled);
+
+        Assert.IsTrue(activeSpy.PreServiceConfigureCalled);
+        Assert.IsTrue(activeSpy.PostServiceConfigureCalled);
+        Assert.IsTrue(activeSpy.AppConfigurationCalled);
+    }
+
+    [TestMethod]
+    public async Task TestDisabledPluginsRejectsNonPluginType()
+    {
+        var port = Network.GetAvailablePort();
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
+            Extends.AppAsync<TestStartup>([], port, disabledPlugins: [typeof(string)]));
+    }
+
+    [TestMethod]
+    public async Task TestDisabledPluginsRejectsNullType()
+    {
+        var port = Network.GetAvailablePort();
+        await Assert.ThrowsExactlyAsync<ArgumentNullException>(() =>
+            Extends.AppAsync<TestStartup>([], port, disabledPlugins: [null!]));
+    }
 }
 
 internal class TestStartup : IWebStartup
@@ -74,6 +163,61 @@ internal class TestStartup : IWebStartup
         });
     }
 }
+
+internal class TestCustomRobotsStartup : IWebStartup
+{
+    public void ConfigureServices(IConfiguration configuration, IWebHostEnvironment environment,
+        IServiceCollection services)
+    {
+    }
+
+    public void Configure(WebApplication app)
+    {
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path == "/robots.txt")
+            {
+                context.Response.ContentType = "text/plain";
+                await context.Response.WriteAsync("User-agent: *\nSitemap: https://example.com/sitemap.xml");
+            }
+            else
+            {
+                await next();
+            }
+        });
+    }
+}
+
+internal abstract class SpyPluginBase : IWebAppPlugin
+{
+    public bool PreServiceConfigureCalled { get; private set; }
+    public bool PostServiceConfigureCalled { get; private set; }
+    public bool AppConfigurationCalled { get; private set; }
+
+    public bool ShouldAddThisPlugin() => true;
+
+    public Task PreServiceConfigure(WebApplicationBuilder builder)
+    {
+        PreServiceConfigureCalled = true;
+        return Task.CompletedTask;
+    }
+
+    public Task PostServiceConfigure(WebApplicationBuilder builder)
+    {
+        PostServiceConfigureCalled = true;
+        return Task.CompletedTask;
+    }
+
+    public Task AppConfiguration(WebApplication builder)
+    {
+        AppConfigurationCalled = true;
+        return Task.CompletedTask;
+    }
+}
+
+internal class SpyPluginA : SpyPluginBase;
+
+internal class SpyPluginB : SpyPluginBase;
 
 [TestClass]
 public class RateLimitTest
