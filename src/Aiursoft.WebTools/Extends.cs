@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Aiursoft.CSTools.Tools;
 using Aiursoft.WebTools.Abstractions;
@@ -81,8 +81,21 @@ public static partial class Extends
     public static async Task<WebApplication> AppAsync<T>(
         string[] args,
         int port = -1,
-        List<IWebAppPlugin>? plugins = null) where T : IWebStartup, new()
+        List<IWebAppPlugin>? plugins = null,
+        IEnumerable<Type>? disabledPlugins = null) where T : IWebStartup, new()
     {
+        var disabledPluginTypes = disabledPlugins?.ToArray() ?? [];
+        foreach (var disabledPluginType in disabledPluginTypes)
+        {
+            ArgumentNullException.ThrowIfNull(disabledPluginType, nameof(disabledPlugins));
+            if (!typeof(IWebAppPlugin).IsAssignableFrom(disabledPluginType))
+            {
+                throw new ArgumentException(
+                    $"Type '{disabledPluginType.FullName ?? disabledPluginType.Name}' does not implement {nameof(IWebAppPlugin)}.",
+                    nameof(disabledPlugins));
+            }
+        }
+
         plugins ??=
         [
             new DockerPlugin(),
@@ -99,13 +112,17 @@ public static partial class Extends
             // Caddy will drop all requests' header: X-Forwarded-For and attach real IP. So we trust it.
             new SupportForwardHeadersPlugin(trustAnyProxy: EntryExtends.IsInDocker())
         ];
+        var enabledPlugins = plugins
+            .Where(plugin => !disabledPluginTypes.Any(disabledType => disabledType.IsInstanceOfType(plugin)))
+            .ToList();
+
         var builder = WebApplication.CreateBuilder(args);
         if (port > 0)
         {
             builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
         }
 
-        foreach (var plugin in plugins.Where(plugin => plugin.ShouldAddThisPlugin()))
+        foreach (var plugin in enabledPlugins.Where(plugin => plugin.ShouldAddThisPlugin()))
         {
             await plugin.PreServiceConfigure(builder);
         }
@@ -113,12 +130,12 @@ public static partial class Extends
         var startup = new T();
         startup.ConfigureLogging(builder.Configuration, builder.Environment, builder.Logging);
         startup.ConfigureServices(builder.Configuration, builder.Environment, builder.Services);
-        foreach (var plugin in plugins.Where(plugin => plugin.ShouldAddThisPlugin()))
+        foreach (var plugin in enabledPlugins.Where(plugin => plugin.ShouldAddThisPlugin()))
         {
             await plugin.PostServiceConfigure(builder);
         }
         var app = builder.Build();
-        foreach (var plugin in plugins.Where(plugin => plugin.ShouldAddThisPlugin()))
+        foreach (var plugin in enabledPlugins.Where(plugin => plugin.ShouldAddThisPlugin()))
         {
             await plugin.AppConfiguration(app);
         }
