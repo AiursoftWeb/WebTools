@@ -64,7 +64,15 @@ public class StartupTests
             var client = ClientFactory.CreateClient();
             var response = await client.GetAsync($"http://localhost:{port}/robots.txt");
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-            Assert.AreEqual("User-agent: *\nDisallow: ", await response.Content.ReadAsStringAsync());
+            Assert.AreEqual("text/plain", response.Content.Headers.ContentType?.MediaType);
+            Assert.AreEqual("utf-8", response.Content.Headers.ContentType?.CharSet);
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.StartsWith("User-agent: *\nAllow: /\n", body);
+            foreach (var path in HandleRobotsOptions.DefaultDisallowPaths)
+            {
+                Assert.Contains($"Disallow: {path}\n", body);
+            }
+            Assert.DoesNotContain("Sitemap:", body);
         }
         finally
         {
