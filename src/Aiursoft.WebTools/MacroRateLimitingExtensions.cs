@@ -27,23 +27,34 @@ public static class MacroRateLimitingExtensions
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(settings.WindowSeconds);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(settings.PerIpConcurrencyLimit);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(settings.ConcurrencyLimit);
+        if (settings.Ipv6PrefixLength is < 1 or > 128)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(settings.Ipv6PrefixLength),
+                settings.Ipv6PrefixLength,
+                "IPv6 prefix length must be between 1 and 128.");
+        }
 
         services.AddRateLimiter(options =>
         {
             options.GlobalLimiter = PartitionedRateLimiter.CreateChained(
                 PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetFixedWindowLimiter(GetClientIp(context), _ => new FixedWindowRateLimiterOptions
-                    {
-                        PermitLimit = settings.PermitLimit,
-                        Window = TimeSpan.FromSeconds(settings.WindowSeconds),
-                        QueueLimit = 0
-                    })),
+                    RateLimitPartition.GetFixedWindowLimiter(
+                        context.GetClientRateLimitKey(settings.Ipv6PrefixLength),
+                        _ => new FixedWindowRateLimiterOptions
+                        {
+                            PermitLimit = settings.PermitLimit,
+                            Window = TimeSpan.FromSeconds(settings.WindowSeconds),
+                            QueueLimit = 0
+                        })),
                 PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                    RateLimitPartition.GetConcurrencyLimiter(GetClientIp(context), _ => new ConcurrencyLimiterOptions
-                    {
-                        PermitLimit = settings.PerIpConcurrencyLimit,
-                        QueueLimit = 0
-                    })),
+                    RateLimitPartition.GetConcurrencyLimiter(
+                        context.GetClientRateLimitKey(settings.Ipv6PrefixLength),
+                        _ => new ConcurrencyLimiterOptions
+                        {
+                            PermitLimit = settings.PerIpConcurrencyLimit,
+                            QueueLimit = 0
+                        })),
                 PartitionedRateLimiter.Create<HttpContext, string>(_ =>
                     RateLimitPartition.GetConcurrencyLimiter("application", _ => new ConcurrencyLimiterOptions
                     {
@@ -72,15 +83,6 @@ public static class MacroRateLimitingExtensions
             ? app.UseRateLimiter()
             : app;
     }
-
-    private static string GetClientIp(HttpContext context)
-    {
-        // Use only the address already validated by ForwardedHeadersMiddleware, never raw request headers.
-        var address = context.Connection.RemoteIpAddress;
-        return address?.IsIPv4MappedToIPv6 == true
-            ? address.MapToIPv4().ToString()
-            : address?.ToString() ?? "unknown";
-    }
 }
 
 public class MacroRateLimitOptions
@@ -90,4 +92,5 @@ public class MacroRateLimitOptions
     public int WindowSeconds { get; set; } = 60;
     public int PerIpConcurrencyLimit { get; set; } = 4;
     public int ConcurrencyLimit { get; set; } = 32;
+    public int Ipv6PrefixLength { get; set; } = ClientIpRateLimitExtensions.DefaultIpv6PrefixLength;
 }
