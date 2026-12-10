@@ -3,7 +3,6 @@ using Aiursoft.CSTools.Tools;
 using Aiursoft.WebTools.Abstractions;
 using Aiursoft.WebTools.Attributes;
 using Aiursoft.WebTools.OfficialPlugins;
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
 namespace Aiursoft.WebTools.Tests.Services;
@@ -79,10 +78,8 @@ public class ClientIpRateLimitTests
                 });
             await app.StartAsync();
 
-            using var client = new HttpClient
-            {
-                BaseAddress = new Uri(app.Urls.Single().Replace("0.0.0.0", "localhost"))
-            };
+            using var client = new HttpClient();
+            client.BaseAddress = new Uri(app.Urls.Single().Replace("0.0.0.0", "localhost"));
 
             // MacroRateLimiting: two IPv6 addresses in the same /64 share one budget.
             using var firstMacro = await SendWithForwardedIpAsync(client, "/macro/a", "2001:db8:aaaa:bbbb::1");
