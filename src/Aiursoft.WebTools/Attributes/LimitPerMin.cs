@@ -41,7 +41,8 @@ public class LimitPerMin(int limit = 30) : ActionFilterAttribute
     {
         // Always only trust RemoteIpAddress.
         // ForwardedHeadersMiddleware has already ensured this IP is the client's real IP.
-        var clientIp = context.Connection.RemoteIpAddress?.ToString() ?? string.Empty;
+        // IPv6 clients are grouped by /64 prefix so rotating suffixes cannot bypass rate limits.
+        var clientIp = context.GetClientRateLimitKey();
 
         logger.LogTrace($"Rate limiting for client IP: {clientIp}");
         return clientIp;
